@@ -38,8 +38,32 @@ const auth = (store) => (next) => (action) => {
     }
   }
 
-  if (/(_ERROR|_FAILURE)$/.test(type) && action.error === "INVALID_TOKEN") {
-    store.dispatch(refreshTokenRequest());
+  const isInvalidAccessTokenException =
+    typeof action.payload === "string" &&
+    action.payload.includes("InvalidAccessTokenException");
+
+  if (
+    /(_ERROR|_FAILURE)$/.test(type) &&
+    (action.error === "INVALID_TOKEN" || isInvalidAccessTokenException)
+  ) {
+    if (isInvalidAccessTokenException) {
+      const refreshAndReload = async () => {
+        try {
+          const thunk = refreshTokenRequest();
+          const newToken = await thunk(store.dispatch);
+
+          if (newToken) {
+            window.location.reload();
+          }
+        } catch (error) {
+          console.error("Token refresh failed:", error.message);
+        }
+      };
+
+      refreshAndReload();
+    } else {
+      store.dispatch(refreshTokenRequest());
+    }
   } else {
     next(action);
   }
