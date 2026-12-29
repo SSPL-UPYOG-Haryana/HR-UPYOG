@@ -90,7 +90,6 @@ public class PropertyRepository {
 	}
 
 	public List<Property> getProperties(PropertyCriteria criteria, Boolean isApiOpen, Boolean isPlainSearch) {
-
 		List<Object> preparedStmtList = new ArrayList<>();
 		String query;
 		
@@ -183,7 +182,6 @@ public class PropertyRepository {
 	 * @return properties with owner information added from user service
 	 */
 	public List<Property> getPropertiesWithOwnerInfo(PropertyCriteria criteria, RequestInfo requestInfo, Boolean isInternal) {
-
 		List<Property> properties;
 		
 		String stateLevelTenant=config.getStateLevelTenantId()!=null?config.getStateLevelTenantId():"pg";
@@ -312,11 +310,11 @@ public class PropertyRepository {
 
 	/** Method to find the total count of applications present in dB */
 	public Integer getTotalApplications(PropertyCriteria criteria) {
-		String query = queryBuilder.getTotalApplicationsCountQueryString(criteria);
-		if (query == null)
-			return 0;
-		Integer count = jdbcTemplate.queryForObject(query, Integer.class);
-		return count;
+	    String query = queryBuilder.getTotalApplicationsCountQueryString();
+
+	    Integer count = jdbcTemplate.queryForObject(query, new Object[]{criteria.getTenantId()},Integer.class );
+
+	    return count != null ? count : 0;
 	}
 
 	private String createQuery(Set<String> ids) {
@@ -356,4 +354,3 @@ public class PropertyRepository {
 		return jdbcTemplate.query(query, criteria.getPropertyIds().toArray(), propertyAuditEncRowMapper);
 	}
 }
-
