@@ -215,17 +215,41 @@ public class UserService {
 
         searchCriteria.setTenantId(getStateLevelTenantForCitizen(searchCriteria.getTenantId(), searchCriteria.getType()));
 
-            String altmobnumber = null;
+        // UPYOG PR #2664: non-empty bulk filters take precedence over scalar filters.
+        boolean bulkUsernames = !CollectionUtils.isEmpty(searchCriteria.getUserNames());
+        boolean bulkMobileNumbers = !CollectionUtils.isEmpty(searchCriteria.getMobileNumbers());
 
+        if (bulkUsernames && searchCriteria.getUserName() != null) {
+            log.warn("Both userName and userNames set; using userNames");
+            searchCriteria.setUserName(null);
+        }
+        if (bulkMobileNumbers) {
             if (searchCriteria.getMobileNumber() != null) {
-                altmobnumber = searchCriteria.getMobileNumber();
+                log.warn("Both mobileNumber and mobileNumbers set; using mobileNumbers");
             }
+            searchCriteria.setMobileNumber(null);
+            searchCriteria.setAlternatemobilenumber(null);
+        }
 
-            searchCriteria = encryptionDecryptionUtil.encryptObject(searchCriteria, "User", UserSearchCriteria.class);
+        // Preserve Haryana's existing alternate-mobile lookup for scalar requests.
+        String altmobnumber = searchCriteria.getMobileNumber();
 
-            if (altmobnumber != null) {
-                searchCriteria.setAlternatemobilenumber(altmobnumber);
-            }
+        List<String> encryptedUserNames = bulkUsernames
+                ? encryptStringListAsUserField(searchCriteria.getUserNames(), UserField.USERNAME) : null;
+        List<String> encryptedMobileNumbers = bulkMobileNumbers
+                ? encryptStringListAsUserField(searchCriteria.getMobileNumbers(), UserField.MOBILE_NUMBER) : null;
+
+        searchCriteria = encryptionDecryptionUtil.encryptObject(searchCriteria, "User", UserSearchCriteria.class);
+
+        if (bulkUsernames) {
+            searchCriteria.setUserNames(encryptedUserNames);
+        }
+        if (bulkMobileNumbers) {
+            searchCriteria.setMobileNumbers(encryptedMobileNumbers);
+        }
+        if (altmobnumber != null) {
+            searchCriteria.setAlternatemobilenumber(altmobnumber);
+        }
         log.info("Search Criteria :-"+ searchCriteria);
         List<org.egov.user.domain.model.User> list = userRepository.findAll(searchCriteria);
 
@@ -771,5 +795,46 @@ public class UserService {
     	//user = decryptionDecryptionUtil.decryptObject(user, "User", User.class);        
     	return getAccess(user, user.getOtpReference());
     	}
+    }
+
+    private enum UserField { USERNAME, MOBILE_NUMBER }
+
+    /**
+     * Encrypt a bulk list using the existing User policy and the enc-client's
+     * collection support. Fail closed rather than query with incomplete values.
+     */
+    private List<String> encryptStringListAsUserField(List<String> values, UserField field) {
+        if (CollectionUtils.isEmpty(values)) {
+            return values;
+        }
+
+        List<User> wrappers = values.stream().map(value -> {
+            User user = User.builder().build();
+            if (field == UserField.USERNAME) {
+                user.setUsername(value);
+            } else {
+                user.setMobileNumber(value);
+            }
+            return user;
+        }).collect(Collectors.toList());
+
+        Object encrypted = encryptionDecryptionUtil.encryptObject(wrappers, "User", User.class);
+        if (!(encrypted instanceof List) || ((List<?>) encrypted).size() != values.size()) {
+            throw new CustomException("ENCRYPTION_ERROR", "Invalid bulk user encryption response");
+        }
+
+        List<String> result = new ArrayList<>(values.size());
+        for (Object item : (List<?>) encrypted) {
+            if (!(item instanceof User)) {
+                throw new CustomException("ENCRYPTION_ERROR", "Invalid bulk user encryption response type");
+            }
+            User user = (User) item;
+            String value = field == UserField.USERNAME ? user.getUsername() : user.getMobileNumber();
+            if (StringUtils.isBlank(value)) {
+                throw new CustomException("ENCRYPTION_ERROR", "Missing value in bulk user encryption response");
+            }
+            result.add(value);
+        }
+        return result;
     }
 }
