@@ -46,8 +46,13 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import org.springframework.util.CollectionUtils;
 
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 
 import static java.util.Objects.isNull;
 import static org.springframework.util.CollectionUtils.isEmpty;
@@ -90,6 +95,15 @@ public class UserTypeQueryBuilder {
 
     private static final String SELECT_USER_ROLE_QUERY = "SELECT distinct(user_id) from eg_userrole_v1 ur";
 
+    // Security backport: UPYOG PR #2664. Only approved existing user columns may be sorted.
+    private static final Set<String> ALLOWED_SORT_COLUMNS = Collections.unmodifiableSet(
+            new HashSet<>(Arrays.asList(
+                    "id", "uuid", "tenantid", "username", "name", "gender", "type", "active",
+                    "title", "salutation", "mobilenumber", "alternatemobilenumber", "altcontactnumber",
+                    "emailid", "locale", "dob", "pwdexpirydate", "version", "guardian",
+                    "guardianrelation", "accountlocked", "accountlockeddate", "bloodgroup",
+                    "identificationmark", "createddate", "lastmodifieddate", "createdby", "lastmodifiedby")));
+
     @SuppressWarnings("rawtypes")
     public String getQuery(final UserSearchCriteria userSearchCriteria, final List preparedStatementValues) {
 		StringBuilder selectQuery;
@@ -119,7 +133,9 @@ public class UserTypeQueryBuilder {
         if (CollectionUtils.isEmpty(userSearchCriteria.getId()) && userSearchCriteria.getUserName() == null
                 && userSearchCriteria.getName() == null && userSearchCriteria.getEmailId() == null
                 && userSearchCriteria.getActive() == null && userSearchCriteria.getTenantId() == null
-                && userSearchCriteria.getType() == null && userSearchCriteria.getUuid() == null)
+                && userSearchCriteria.getType() == null && userSearchCriteria.getUuid() == null
+                && CollectionUtils.isEmpty(userSearchCriteria.getUserNames())
+                && CollectionUtils.isEmpty(userSearchCriteria.getMobileNumbers()))
             return;
 
         selectQuery.append(" WHERE");
@@ -137,7 +153,12 @@ public class UserTypeQueryBuilder {
             preparedStatementValues.add(userSearchCriteria.getTenantId().trim());
         }
 
-        if (userSearchCriteria.getUserName() != null) {
+        if (!isEmpty(userSearchCriteria.getUserNames())) {
+            isAppendAndClause = addAndClauseIfRequired(isAppendAndClause, selectQuery);
+            selectQuery.append(" userdata.username IN (")
+                    .append(getQueryForCollection(userSearchCriteria.getUserNames(), preparedStatementValues))
+                    .append(" )");
+        } else if (userSearchCriteria.getUserName() != null) {
             isAppendAndClause = addAndClauseIfRequired(isAppendAndClause, selectQuery);
             selectQuery.append(" userdata.username = ?");
             preparedStatementValues.add(userSearchCriteria.getUserName().trim());
@@ -167,7 +188,12 @@ public class UserTypeQueryBuilder {
 //            preparedStatementValues.add(userSearchCriteria.getAadhaarNumber().trim());
 //        }
 
-        if (userSearchCriteria.getMobileNumber() != null && userSearchCriteria.getAlternatemobilenumber()!=null) {
+        if (!isEmpty(userSearchCriteria.getMobileNumbers())) {
+            isAppendAndClause = addAndClauseIfRequired(isAppendAndClause, selectQuery);
+            selectQuery.append(" userdata.mobilenumber IN (")
+                    .append(getQueryForCollection(userSearchCriteria.getMobileNumbers(), preparedStatementValues))
+                    .append(" )");
+        } else if (userSearchCriteria.getMobileNumber() != null && userSearchCriteria.getAlternatemobilenumber()!=null) {
             isAppendAndClause = addAndClauseIfRequired(isAppendAndClause, selectQuery);
             selectQuery.append(" ( userdata.mobilenumber = ? OR ");
             preparedStatementValues.add(userSearchCriteria.getMobileNumber().trim());
@@ -195,7 +221,8 @@ public class UserTypeQueryBuilder {
 
         if (userSearchCriteria.isFuzzyLogic() && userSearchCriteria.getName() != null) {
             isAppendAndClause = addAndClauseIfRequired(isAppendAndClause, selectQuery);
-            selectQuery.append(" userdata.name like " + "'%").append(userSearchCriteria.getName().trim()).append("%'");
+            selectQuery.append(" userdata.name like ?");
+            preparedStatementValues.add("%" + userSearchCriteria.getName().trim() + "%");
         }
 
         if (!isEmpty(userSearchCriteria.getUuid())) {
@@ -212,8 +239,27 @@ public class UserTypeQueryBuilder {
     }
 
     private void addOrderByClause(final StringBuilder selectQuery, final UserSearchCriteria userSearchCriteria) {
-        final String sortBy = userSearchCriteria.getSort() != null && !userSearchCriteria.getSort().isEmpty()
-                ? " userdata." + userSearchCriteria.getSort().get(0) : "userdata.name";
+        String sortBy = "userdata.name";
+
+        if (userSearchCriteria.getSort() != null && !userSearchCriteria.getSort().isEmpty()) {
+            String requestedSort = userSearchCriteria.getSort().get(0);
+
+            if (requestedSort != null) {
+                String[] parts = requestedSort.trim().toLowerCase(Locale.ROOT).split("\\s+");
+                boolean validColumn = ALLOWED_SORT_COLUMNS.contains(parts[0]);
+                boolean validDirection = parts.length == 1
+                        || (parts.length == 2 && ("asc".equals(parts[1]) || "desc".equals(parts[1])));
+
+                if (validColumn && validDirection) {
+                    sortBy = "userdata." + parts[0] + (parts.length == 2 ? " " + parts[1] : "");
+                } else {
+                    log.warn("Ignoring invalid sort value in user search; defaulting to name");
+                }
+            } else {
+                log.warn("Ignoring invalid sort value in user search; defaulting to name");
+            }
+        }
+
         selectQuery.append(" ORDER BY ").append(sortBy);
     }
 

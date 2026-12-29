@@ -47,6 +47,8 @@ import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
 import java.util.TimeZone;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -109,6 +111,18 @@ public class EgovUserApplication {
         return new BCryptPasswordEncoder();
     }
 
+    // v2 bulk-create dedicated pool for parallel BCrypt hashing.
+    // Runs alongside v1 code paths without touching them.
+    @Bean(name = "bcryptPool", destroyMethod = "shutdown")
+    public ExecutorService bcryptPool(
+            @Value("${egov.user.bulk.bcrypt.threads:4}") int threads) {
+        return Executors.newFixedThreadPool(threads, r -> {
+            Thread t = new Thread(r, "bcrypt-worker");
+            t.setDaemon(true);
+            return t;
+        });
+    }
+
     @Bean
     public TokenStore tokenStore() {
         RedisTokenStore redisTokenStore = new RedisTokenStore(connectionFactory());
@@ -120,7 +134,7 @@ public class EgovUserApplication {
     public JedisConnectionFactory connectionFactory() {
         return new JedisConnectionFactory(new JedisShardInfo(host));
     }
-    
+
     @Bean
 	public RedisTemplate<String, String> redisTemplate(JedisConnectionFactory connectionFactory) {
 		RedisTemplate<String, String> template = new RedisTemplate<>();

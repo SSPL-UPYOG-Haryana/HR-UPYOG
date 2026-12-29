@@ -16,7 +16,7 @@ import java.util.List;
 
 @Getter
 @Setter
-@ToString
+@ToString(exclude = {"userNames", "mobileNumbers"})
 public class UserSearchRequest {
 
     @JsonProperty("RequestInfo")
@@ -39,6 +39,12 @@ public class UserSearchRequest {
     @Pattern(regexp = UserServiceConstants.PATTERN_MOBILE)
     @JsonProperty("mobileNumber")
     private String mobileNumber;
+
+    @JsonProperty("userNames")
+    private List<String> userNames;
+
+    @JsonProperty("mobileNumbers")
+    private List<String> mobileNumbers;
 
     @Size(max = 20)
     @JsonProperty("aadhaarNumber")
@@ -86,6 +92,8 @@ public class UserSearchRequest {
                 .userName(userName)
                 .name(name)
                 .mobileNumber(mobileNumber)
+                .userNames(userNames)
+                .mobileNumbers(mobileNumbers)
 //				.pan(pan)
                 .emailId(emailId)
                 .fuzzyLogic(fuzzyLogic)
